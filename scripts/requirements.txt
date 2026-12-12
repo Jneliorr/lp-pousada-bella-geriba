@@ -1,0 +1,8 @@
+Pillow
+numpy
+scipy
+mapbox-vector-tile
+moderngl
+fonttools[woff]
+imageio-ffmpeg
+playwright

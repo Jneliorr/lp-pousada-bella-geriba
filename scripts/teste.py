@@ -1,0 +1,88 @@
+from playwright.sync_api import sync_playwright,expect
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+from datetime import date,timedelta
+url='http://127.0.0.1:8258/'
+Path('.work').mkdir(exist_ok=True)
+with sync_playwright() as pw:
+ b=pw.chromium.launch(channel='chrome',args=['--disable-gpu'],headless=True)
+ for w,h,uri in [(1366,768,url),(390,844,url),(360,740,Path('index.html').absolute().as_uri())]:
+    errors=[]
+    page=b.new_page(viewport={'width':w,'height':h},locale='pt-BR',reduced_motion='reduce',has_touch=w<500,is_mobile=w<500)
+    page.set_default_timeout(5000)
+    page.on("pageerror",lambda ex:errors.append(str(ex)))
+    page.on("console",lambda m:errors.append(m.text) if m.type=='error' else None)
+    page.on("response",lambda res:errors.append(str((res.url,res.status))) if res.status>399 else None)
+    page.goto(uri)
+    page.evaluate("document.fonts.ready")
+    page.screenshot(path=f'.work/done{w}.jpg',quality=92)
+    q=page.locator
+    assert page.evaluate('document.documentElement.scrollWidth')<=w
+    print("width",w,'start ok',errors)
+    expect(q(".marker")).to_have_count(5)
+    for n in range(5):
+        page.click('[data-hero="1"]')
+        expect(q('.counter')).to_have_text(f"0{(n+1)%5+1}")
+    page.click('[data-hero="-1"]')
+    expect(q(".counter")).to_have_text("05")
+    page.click('.watch')
+    expect(q('#film')).to_be_visible()
+    page.wait_for_function("document.querySelector('video').currentTime>.05",timeout=12000)
+    print("play",page.evaluate('document.querySelector("video").currentSrc'))
+    page.keyboard.press("Escape")
+    page.wait_for_function('document.querySelector("video").paused')
+    if w<1000:
+        page.click(".menu")
+        expect(q('#nav')).to_be_visible()
+        page.click('nav a[href="#acomodacoes"]')
+        expect(q('#nav')).to_be_hidden()
+    else:page.click('nav a[href="#acomodacoes"]')
+    page.click('[data-room="triplo"] summary')
+    expect(q('.room-image img')).to_have_attribute("src","assets/triplo.webp")
+    page.click('.room-image')
+    expect(q('#large-photo')).to_have_attribute("src","assets/triplo.webp")
+    page.keyboard.press('ArrowRight')
+    expect(q('#large-photo')).to_have_attribute("src","assets/quarto.webp")
+    page.click('.viewer-head [data-album]')
+    expect(q('#album button')).to_have_count(18)
+    page.click('#album button:last-child')
+    expect(q('#large-photo')).to_have_attribute("src","assets/anoitecer.webp")
+    page.click('#viewer [data-close]')
+    print(w,'rooms/gallery ok')
+    for i,key in enumerate(['ferradurinha','orla','geriba','porto','pedras']):
+        page.click(('#mark-' if i%2==0 else '#route-')+key)
+        card=q('#detail-'+key)
+        expect(card).to_be_visible()
+        expect(q('#mark-'+key)).to_have_attribute("aria-pressed","true")
+        vals=parse_qs(urlparse(card.locator('a').get_attribute('href')).query)
+        assert vals['origin']==['-22.7708633,-41.9039611'] and vals['travelmode']==(['driving'] if key in ['orla','pedras'] else ['walking'])
+    expect(q(".quotes p:visible")).to_have_count(2)
+    page.click('[data-review="1"]')
+    expect(q(".quotes p:visible")).to_have_text(['Irapoan Coutinho','Fernanda'])
+    page.click('[data-review="-1"]')
+    expect(q(".quotes p:visible")).to_have_text(['Gustavo Mota','Carlos'])
+    page.click('.faq details:first-child summary')
+    expect(q('.faq details:first-child p')).to_be_visible()
+    page.click('[data-people="3"]')
+    expect(q('[name=group_adults]')).to_have_value('3')
+    ci,co=q('[name=checkin]'),q('[name=checkout]')
+    d=date.today()+timedelta(14)
+    ci.fill(str(d))
+    expect(co).to_have_attribute("min",str(d+timedelta(1)))
+    co.fill(str(d))
+    assert not page.evaluate("document.querySelector('form').checkValidity()")
+    co.fill(str(d+timedelta(2)))
+    page.screenshot(path=f'.work/form{w}.jpg',quality=90)
+    assert page.evaluate("document.querySelector('form').checkValidity()")
+    page.context.route("https://www.booking.com/**",lambda r:r.fulfill(status=200,content_type='text/html',body='ok'))
+    with page.expect_popup() as popup:page.click("form .btn")
+    popup.value.wait_for_load_state()
+    target=popup.value.url
+    assert parse_qs(urlparse(target).query)=={'checkin':[str(d)],'checkout':[str(d+timedelta(2))],'group_adults':['3'],'no_rooms':['1']}
+    popup.value.close()
+    print(w,'maps, reviews, FAQ and Booking URL passed',target,'errors',errors)
+    page.goto(uri.replace('index.html','creditos.html') if uri.startswith('file') else url+'creditos.html')
+    expect(q('h1')).to_have_text("Créditos e fontes.")
+    assert not errors
+    page.close()
+ b.close()

@@ -1,0 +1,8 @@
+.work/
+__pycache__/
+*.pyc
+*.zip
+
+.netlify/
+modelo-site/
+public/
